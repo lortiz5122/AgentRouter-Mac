@@ -1,0 +1,94 @@
+#!/bin/sh
+# Worker-only git shim:
+# agy runs commands in a PTY (isatty(2) == 1), causing git fetch/pull/push/clone
+# to stream 10-16+ KB of CR-separated progress ticks that trip agy's ~10 KB stdout
+# truncation limit. Inject --no-progress right after fetch|pull|push|clone unless
+# the caller already passed --progress/--no-progress/-q/--quiet/-h/--help or set
+# ROUTER_GIT_NO_PROGRESS=0.
+
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+
+# Locate the real git binary outside SELF_DIR (prevents recursion even with symlinks).
+REAL_GIT=""
+OLD_IFS=$IFS
+IFS=:
+set -f
+for d in $PATH; do
+  [ -z "$d" ] && d="."
+  if [ -x "$d/git" ] && [ ! -d "$d/git" ]; then
+    cand_dir=$(CDPATH= cd -- "$d" 2>/dev/null && pwd -P)
+    case "$cand_dir" in
+      "$SELF_DIR"|*/agy_shims|agy_shims) continue ;;
+    esac
+    REAL_GIT="$d/git"
+    break
+  fi
+done
+set +f
+IFS=$OLD_IFS
+[ -n "$REAL_GIT" ] || REAL_GIT="/usr/bin/git"
+
+if [ "${ROUTER_GIT_NO_PROGRESS:-1}" = "0" ]; then
+  exec "$REAL_GIT" "$@"
+fi
+
+# Find the git subcommand index (skipping git global options before the subcommand).
+idx=0
+subcmd=""
+expect_val=0
+for arg in "$@"; do
+  idx=$((idx + 1))
+  if [ "$expect_val" -eq 1 ]; then
+    expect_val=0
+    continue
+  fi
+  case "$arg" in
+    -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env)
+      expect_val=1
+      ;;
+    --)
+      break
+      ;;
+    -*)
+      ;;
+    *)
+      subcmd="$arg"
+      break
+      ;;
+  esac
+done
+
+case "$subcmd" in
+  fetch|pull|push|clone) ;;
+  *) exec "$REAL_GIT" "$@" ;;
+esac
+
+# Inspect arguments after the subcommand: skip injection if progress/quiet/help is already set.
+i=0
+for arg in "$@"; do
+  i=$((i + 1))
+  [ "$i" -le "$idx" ] && continue
+  case "$arg" in
+    --) break ;;
+    --progress|--no-progress|--quiet|--help|-q|-h)
+      exec "$REAL_GIT" "$@"
+      ;;
+    -[!-]*q*|-[!-]*h*)
+      exec "$REAL_GIT" "$@"
+      ;;
+  esac
+done
+
+# Insert --no-progress immediately after the subcommand, preserving every arg verbatim.
+i=0
+n=$#
+while [ "$i" -lt "$n" ]; do
+  i=$((i + 1))
+  arg=$1
+  shift
+  set -- "$@" "$arg"
+  if [ "$i" -eq "$idx" ]; then
+    set -- "$@" "--no-progress"
+  fi
+done
+exec "$REAL_GIT" "$@"

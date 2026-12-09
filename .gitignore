@@ -1,0 +1,17 @@
+# Runtime state and local configuration (never commit)
+state/
+agy-runs/
+config/router.json
+config/worker-settings.json
+config/router-session.json
+config/agy-router-settings.json
+.agents/
+.claude/
+bin/routerctl
+
+# Python / OS artifacts
+__pycache__/
+*.py[cod]
+.DS_Store
+*.log
+*.tmp

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Worker-only stdout byte-capper launcher.
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+exec "${ROUTER_PYTHON:-python3}" -I -S "$SELF_DIR/outcap.py" "$@"
